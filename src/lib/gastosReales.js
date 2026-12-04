@@ -4,32 +4,45 @@
 //
 // Criterio (igual al de Seguimiento económico):
 //  - Egreso en USD → su monto. Egreso en ARS → monto / tipo de cambio.
-//  - Si el egreso recupera IVA, se imputa el NETO (monto − IVA recuperado).
+//  - Si el egreso recupera IVA / IIBB, se imputa el NETO (monto − recuperado).
 //  - El egreso de ACOPIO (anticipo_materiales) es financiero, no consumo: se
 //    excluye. El gasto real de materiales se imputa vía los RETIROS (neto de
 //    recupero), valuados al TC ponderado de cada cuenta de materiales.
 
-// IVA recuperado de un egreso (en la moneda del egreso). El monto del egreso
-// se carga con IVA incluido; si se recupera un % de ese IVA (crédito fiscal),
-// esa parte no es costo de obra.
-//   IVA contenido  = monto − monto / (1 + alícuota)
-//   IVA recuperado = IVA contenido × % de recupero
-export function ivaRecuperado(mv) {
-  if (!mv || mv.tipo !== "egreso" || !mv.iva_recupera) return 0;
+// Recupero de impuestos de un egreso (en la moneda del egreso). El monto del
+// egreso es el TOTAL de la factura: neto gravado + IVA + percepción de IIBB.
+// Lo que se recupera de cada impuesto (crédito fiscal) no es costo de obra.
+//   neto gravado   = total / (1 + alícuota IVA + alícuota IIBB)
+//   IVA recuperado = neto gravado × alícuota IVA  × % recupero IVA
+//   IIBB recuperado= neto gravado × alícuota IIBB × % recupero IIBB
+// Ej.: total 4.378.099,88 con IVA 21% e IIBB 2,5% → neto gravado 3.545.020,15,
+// IVA 744.454,23, IIBB 88.625,50.
+const pct100 = (v) => Math.min(Math.max(Number(v || 0), 0), 100);
+const r2 = (v) => Math.round(v * 100) / 100;
+export function recuperoImpuestos(mv) {
+  const z = { iva: 0, iibb: 0, total: 0, netoGravado: 0 };
+  if (!mv || mv.tipo !== "egreso" || !mv.iva_recupera) return z;
   const m = Number(mv.monto || 0);
-  const alic = Number(mv.iva_alicuota ?? 21);
-  const pct = Number(mv.iva_recupero_pct || 0);
-  if (m <= 0 || alic <= 0 || pct <= 0) return 0;
-  const ivaContenido = m - m / (1 + alic / 100);
-  return Math.round(ivaContenido * Math.min(pct, 100)) / 100;
+  if (m <= 0) return z;
+  const alicIva = pct100(mv.iva_alicuota ?? 21);
+  const alicIibb = pct100(mv.iibb_alicuota);
+  const netoGravado = m / (1 + (alicIva + alicIibb) / 100);
+  const iva = r2(netoGravado * alicIva / 100 * pct100(mv.iva_recupero_pct) / 100);
+  const iibb = r2(netoGravado * alicIibb / 100 * pct100(mv.iibb_recupero_pct) / 100);
+  return { iva, iibb, total: r2(iva + iibb), netoGravado: r2(netoGravado) };
 }
 
-// Monto NETO de un egreso: lo que realmente cuesta (monto − IVA recuperado).
+// Total recuperado (IVA + IIBB) de un egreso.
+export function impuestoRecuperado(mv) {
+  return recuperoImpuestos(mv).total;
+}
+
+// Monto NETO de un egreso: lo que realmente cuesta (monto − IVA/IIBB recuperado).
 export function montoNeto(mv) {
-  return Number(mv?.monto || 0) - ivaRecuperado(mv);
+  return Number(mv?.monto || 0) - impuestoRecuperado(mv);
 }
 
-// USD imputable de un movimiento de caja (NETO de IVA recuperado). Excluye el
+// USD imputable de un movimiento de caja (NETO de IVA / IIBB recuperado). Excluye el
 // acopio (se cuenta por retiros) y los cambios puros de divisa.
 export function gastoUSD(mv) {
   if (mv.tipo !== "egreso") return 0;
