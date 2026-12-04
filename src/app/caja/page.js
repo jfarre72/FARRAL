@@ -289,6 +289,18 @@ export default function CajaPage() {
   }, [itemsByPres, impsByItem, presupuestos, contratistas]);
   const presTxt = (list) => list.map(x => (x.contratista ? `${x.contratista} · ${x.presupuesto}` : x.presupuesto)).join(" / ");
 
+  // Rubros para el selector: los fijos + los nuevos que ya se escribieron en
+  // otros egresos (así un rubro nuevo queda disponible para los siguientes).
+  const rubrosOpciones = useMemo(() => {
+    const vistos = new Set(RUBROS.map(r => r.toLowerCase()));
+    const extra = [];
+    for (const mv of movs) {
+      const r = (mv.rubro || "").trim();
+      if (r && !vistos.has(r.toLowerCase())) { vistos.add(r.toLowerCase()); extra.push(r); }
+    }
+    return [...RUBROS, ...extra.sort((a, b) => a.localeCompare(b, "es"))];
+  }, [movs]);
+
   // ----- Egresos por categoría -----
   const porCategoria = useMemo(() => {
     const map = {};
@@ -758,7 +770,7 @@ export default function CajaPage() {
         concepto: form.tipo === "egreso" ? (form.concepto || null) : null,
         etapa: form.tipo === "egreso" && conceptoUsaEtapas ? (form.etapa || null) : null,
         tipo_costo: form.tipo === "egreso" && conceptoUsaEtapas ? (form.tipo_costo || null) : null,
-        rubro: form.tipo === "egreso" && conceptoUsaEtapas ? (form.rubro || null) : null,
+        rubro: form.tipo === "egreso" && conceptoUsaEtapas ? ((form.rubro || "").trim() || null) : null,
         descripcion: form.descripcion || null,
         comprobante_url,
         moneda_destino: null,
@@ -1507,14 +1519,17 @@ export default function CajaPage() {
 
               {form.tipo === "egreso" && !!conceptos.find(c => c.nombre === form.concepto)?.usa_etapas && (
                 <Grid item xs={12} sm={6}>
-                  <TextField select label="Rubro" fullWidth
+                  <Autocomplete
+                    freeSolo
+                    options={rubrosOpciones}
                     value={form.rubro}
-                    onChange={e => setForm({ ...form, rubro: e.target.value })}
-                    helperText="Rubro de obra"
-                  >
-                    <MenuItem value="">(Sin rubro)</MenuItem>
-                    {RUBROS.map(r => <MenuItem key={r} value={r}>{r}</MenuItem>)}
-                  </TextField>
+                    onChange={(_, v) => setForm({ ...form, rubro: v ?? "" })}
+                    onInputChange={(_, v) => setForm({ ...form, rubro: v ?? "" })}
+                    renderInput={(params) => (
+                      <TextField {...params} label="Rubro"
+                        helperText="Rubro de obra · escribí uno nuevo para crearlo" />
+                    )}
+                  />
                 </Grid>
               )}
 
