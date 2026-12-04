@@ -4,16 +4,37 @@
 //
 // Criterio (igual al de Seguimiento económico):
 //  - Egreso en USD → su monto. Egreso en ARS → monto / tipo de cambio.
+//  - Si el egreso recupera IVA, se imputa el NETO (monto − IVA recuperado).
 //  - El egreso de ACOPIO (anticipo_materiales) es financiero, no consumo: se
 //    excluye. El gasto real de materiales se imputa vía los RETIROS (neto de
 //    recupero), valuados al TC ponderado de cada cuenta de materiales.
 
-// USD imputable de un movimiento de caja. Excluye el acopio (se cuenta por
-// retiros) y los cambios puros de divisa.
+// IVA recuperado de un egreso (en la moneda del egreso). El monto del egreso
+// se carga con IVA incluido; si se recupera un % de ese IVA (crédito fiscal),
+// esa parte no es costo de obra.
+//   IVA contenido  = monto − monto / (1 + alícuota)
+//   IVA recuperado = IVA contenido × % de recupero
+export function ivaRecuperado(mv) {
+  if (!mv || mv.tipo !== "egreso" || !mv.iva_recupera) return 0;
+  const m = Number(mv.monto || 0);
+  const alic = Number(mv.iva_alicuota ?? 21);
+  const pct = Number(mv.iva_recupero_pct || 0);
+  if (m <= 0 || alic <= 0 || pct <= 0) return 0;
+  const ivaContenido = m - m / (1 + alic / 100);
+  return Math.round(ivaContenido * Math.min(pct, 100)) / 100;
+}
+
+// Monto NETO de un egreso: lo que realmente cuesta (monto − IVA recuperado).
+export function montoNeto(mv) {
+  return Number(mv?.monto || 0) - ivaRecuperado(mv);
+}
+
+// USD imputable de un movimiento de caja (NETO de IVA recuperado). Excluye el
+// acopio (se cuenta por retiros) y los cambios puros de divisa.
 export function gastoUSD(mv) {
   if (mv.tipo !== "egreso") return 0;
   if (mv.anticipo_materiales) return 0;
-  const m = Number(mv.monto || 0);
+  const m = montoNeto(mv);
   if (m <= 0) return 0;
   if (mv.moneda === "USD") return m;
   const tc = Number(mv.cambio_tipo_cambio || mv.tipo_cambio_gasto || 0);
