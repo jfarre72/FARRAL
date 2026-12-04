@@ -22,7 +22,7 @@ import { useProjects } from "@/components/ProjectContext";
 import { fmtMoney, fmtNum, fmtDate, fmtPct } from "@/components/Money";
 import { printDocument, esc } from "@/lib/printPdf";
 import { TIPOS_COSTO, RUBROS } from "@/lib/gastoTags";
-import { gastoUSD as gastoUSDNeto, ivaRecuperado, montoNeto } from "@/lib/gastosReales";
+import { gastoUSD as gastoUSDNeto, recuperoImpuestos, impuestoRecuperado, montoNeto } from "@/lib/gastosReales";
 
 const BUCKET = "comprobantes";
 
@@ -32,6 +32,7 @@ const gastoRealUSD = (mv) => (mv.tipo === "egreso" ? gastoUSDNeto({ ...mv, antic
 
 // Alícuotas de IVA habituales (el monto del egreso se carga con IVA incluido).
 const ALICUOTAS_IVA = [21, 10.5, 27];
+const pctTxt = (v) => String(Number(v || 0)).replace(".", ",");
 
 const ETAPAS_DEFAULT = [
   "Inicio", "Cimentación", "Estructura",
@@ -75,6 +76,8 @@ const emptyMov = {
   iva_recupera: false,
   iva_alicuota: "21",
   iva_recupero_pct: "",
+  iibb_alicuota: "",     // percepción de IIBB (%), ej. 2,5
+  iibb_recupero_pct: "",
   // Cambio integrado dentro de egreso:
   con_cambio: false,
   cambio_moneda_origen: "USD",
@@ -314,7 +317,8 @@ export default function CajaPage() {
       id: "mv_" + mv.id, kind: "mov", fecha: mv.fecha, tipo: mv.tipo,
       // Egresos con recupero de IVA: el monto de la fila (y del saldo) es el NETO.
       moneda: mv.moneda, monto: mv.tipo === "egreso" ? montoNeto(mv) : Number(mv.monto || 0),
-      iva_rec: mv.tipo === "egreso" ? ivaRecuperado(mv) : 0,
+      iva_rec: mv.tipo === "egreso" ? impuestoRecuperado(mv) : 0,
+      rec_det: mv.tipo === "egreso" ? recuperoImpuestos(mv) : null,
       detalle: mv.tipo === "cambio"
         ? `Cambio ${mv.moneda} → ${mv.moneda_destino} @ ${fmtNum(mv.tipo_cambio, 2)}${mv.titular_destino && mv.titular_destino !== mv.titular ? ` · ${mv.titular || "?"} → ${mv.titular_destino}` : ""}`
         : mv.tipo === "traspaso"
@@ -465,11 +469,14 @@ export default function CajaPage() {
   // ----- Cálculos del dialog -----
   const monto = Number(form.monto || 0);
   // Recupero de IVA del egreso en edición (en la moneda del egreso).
-  const ivaForm = ivaRecuperado({
+  const recForm = recuperoImpuestos({
     tipo: form.tipo, monto, iva_recupera: form.iva_recupera && !form.anticipo_materiales,
     iva_alicuota: Number(form.iva_alicuota) > 0 ? Number(form.iva_alicuota) : 21,
     iva_recupero_pct: form.iva_recupero_pct,
+    iibb_alicuota: form.iibb_alicuota,
+    iibb_recupero_pct: form.iibb_recupero_pct,
   });
+  const ivaForm = recForm.total; // total recuperado (IVA + IIBB)
   const montoNetoForm = monto - ivaForm;
   const tc = Number(form.cambio_tipo_cambio || 0);
   const monOrigen = Number(form.cambio_monto_origen || 0);
@@ -518,6 +525,8 @@ export default function CajaPage() {
       iva_recupera: !!mv.iva_recupera,
       iva_alicuota: mv.iva_alicuota != null ? String(Number(mv.iva_alicuota)) : "21",
       iva_recupero_pct: mv.iva_recupero_pct ?? "",
+      iibb_alicuota: mv.iibb_alicuota ?? "",
+      iibb_recupero_pct: mv.iibb_recupero_pct ?? "",
       con_cambio: !!mv.con_cambio,
       cambio_moneda_origen: mv.cambio_moneda_origen ?? "USD",
       cambio_monto_origen: mv.cambio_monto_origen ?? "",
@@ -699,18 +708,22 @@ export default function CajaPage() {
       // Recupero de IVA: sólo egresos comunes (no acopio). Se guarda también el
       // IVA recuperado calculado, para consultarlo directo en la base.
       const conIva = form.tipo === "egreso" && !form.anticipo_materiales && !!form.iva_recupera
-        && Number(form.iva_recupero_pct) > 0;
+        && (Number(form.iva_recupero_pct) > 0 || Number(form.iibb_recupero_pct) > 0);
       const ivaPayload = conIva
         ? {
             iva_recupera: true,
             iva_alicuota: Number(form.iva_alicuota) > 0 ? Number(form.iva_alicuota) : 21,
-            iva_recupero_pct: Math.min(Number(form.iva_recupero_pct), 100),
-            iva_recuperado: ivaForm,
+            iva_recupero_pct: Math.min(Number(form.iva_recupero_pct || 0), 100),
+            iva_recuperado: recForm.iva,
+            iibb_alicuota: Number(form.iibb_alicuota) > 0 ? Number(form.iibb_alicuota) : null,
+            iibb_recupero_pct: Number(form.iibb_recupero_pct) > 0 ? Math.min(Number(form.iibb_recupero_pct), 100) : null,
+            iibb_recuperado: recForm.iibb || null,
           }
         // Sólo limpio las columnas si el egreso editado tenía IVA cargado: así los
         // egresos sin IVA se siguen guardando aunque la migración V49 no esté corrida.
         : (editId && movs.find(m => m.id === editId)?.iva_recupera)
-          ? { iva_recupera: false, iva_alicuota: null, iva_recupero_pct: null, iva_recuperado: null }
+          ? { iva_recupera: false, iva_alicuota: null, iva_recupero_pct: null, iva_recuperado: null,
+              iibb_alicuota: null, iibb_recupero_pct: null, iibb_recuperado: null }
           : {};
       payload = {
         proyecto_id: proyecto.id,
@@ -1033,9 +1046,9 @@ export default function CajaPage() {
                             </Typography>
                           )}
                           {m.iva_rec > 0 && (
-                            <Tooltip title={`Factura ${fmtMoney(m.raw?.monto, m.moneda)} con IVA − IVA recuperado`}>
+                            <Tooltip title={`Factura ${fmtMoney(m.raw?.monto, m.moneda)} − IVA/IIBB recuperado`}>
                               <Typography variant="caption" color="success.main" display="block">
-                                IVA rec. {fmtMoney(m.iva_rec, m.moneda)}
+                                Imp. rec. {fmtMoney(m.iva_rec, m.moneda)}
                               </Typography>
                             </Tooltip>
                           )}
@@ -1127,11 +1140,19 @@ export default function CajaPage() {
               )}
               {detail.tipo === "egreso" && detail.iva_rec > 0 && (
                 <>
-                  <DetailRow label="Factura (con IVA)" value={fmtMoney(detail.raw.monto, detail.moneda)} />
-                  <DetailRow
-                    label="IVA recuperado"
-                    value={`${fmtMoney(detail.iva_rec, detail.moneda)} · ${String(Number(detail.raw.iva_recupero_pct)).replace(".", ",")}% del IVA ${String(Number(detail.raw.iva_alicuota ?? 21)).replace(".", ",")}%`}
-                  />
+                  <DetailRow label="Factura (total)" value={fmtMoney(detail.raw.monto, detail.moneda)} />
+                  {detail.rec_det?.iva > 0 && (
+                    <DetailRow
+                      label="IVA recuperado"
+                      value={`${fmtMoney(detail.rec_det.iva, detail.moneda)} · ${pctTxt(detail.raw.iva_recupero_pct)}% del IVA ${pctTxt(detail.raw.iva_alicuota ?? 21)}%`}
+                    />
+                  )}
+                  {detail.rec_det?.iibb > 0 && (
+                    <DetailRow
+                      label="IIBB recuperado"
+                      value={`${fmtMoney(detail.rec_det.iibb, detail.moneda)} · ${pctTxt(detail.raw.iibb_recupero_pct)}% de la percepción ${pctTxt(detail.raw.iibb_alicuota)}%`}
+                    />
+                  )}
                 </>
               )}
               {detail.tipo === "egreso" && !detail.con_cambio && detail.moneda === "ARS" && Number(detail.tipo_cambio_gasto) > 0 && (
@@ -1488,14 +1509,15 @@ export default function CajaPage() {
                     onChange={e => setForm({ ...form, tipo_cambio_gasto: e.target.value })}
                     helperText={
                       Number(form.tipo_cambio_gasto) > 0 && monto > 0
-                        ? `Se imputa ${fmtMoney(montoNetoForm / Number(form.tipo_cambio_gasto), "USD")} al concepto/etapa${ivaForm > 0 ? " (neto de IVA)" : ""}`
+                        ? `Se imputa ${fmtMoney(montoNetoForm / Number(form.tipo_cambio_gasto), "USD")} al concepto/etapa${ivaForm > 0 ? " (neto de impuestos recuperados)" : ""}`
                         : "Para valuar en USD este gasto en pesos por concepto/etapa (opcional)"
                     }
                   />
                 </Grid>
               )}
 
-              {/* Recupero de IVA (sólo egresos comunes): se imputa el NETO */}
+              {/* Recupero de impuestos (IVA / percepción IIBB), sólo egresos comunes:
+                  caja y etapa toman el NETO */}
               {form.tipo === "egreso" && !form.anticipo_materiales && (
                 <Grid item xs={12}>
                   <Box sx={{ p: 1.5, borderRadius: 2, border: "1px solid", borderColor: "divider", bgcolor: "rgba(25,118,210,0.04)" }}>
@@ -1506,33 +1528,52 @@ export default function CajaPage() {
                           onChange={(e) => setForm({ ...form, iva_recupera: e.target.checked })}
                         />
                       }
-                      label="¿Recupera IVA?"
+                      label="¿Recupera impuestos (IVA / IIBB)?"
                     />
                     <Typography variant="caption" color="text.secondary" display="block">
-                      En "Monto del gasto" cargá el total de la factura con IVA. El IVA que se recupera no es costo: tanto la caja como la etapa/concepto toman el neto.
+                      En "Monto del gasto" cargá el TOTAL de la factura. Lo que se recupera no es costo: tanto la caja como la etapa/concepto toman el neto.
                     </Typography>
                     {form.iva_recupera && (
                       <Grid container spacing={2} sx={{ mt: 0 }}>
-                        <Grid item xs={6} sm={4}>
+                        <Grid item xs={6} sm={3}>
                           <TextField select label="Alícuota IVA" fullWidth size="small"
                             value={form.iva_alicuota}
                             onChange={e => setForm({ ...form, iva_alicuota: e.target.value })}
                           >
-                            {ALICUOTAS_IVA.map(a => <MenuItem key={a} value={String(a)}>{String(a).replace(".", ",")}%</MenuItem>)}
+                            {ALICUOTAS_IVA.map(a => <MenuItem key={a} value={String(a)}>{pctTxt(a)}%</MenuItem>)}
                           </TextField>
                         </Grid>
-                        <Grid item xs={6} sm={4}>
-                          <TextField label="% del IVA que se recupera" type="number" fullWidth size="small"
+                        <Grid item xs={6} sm={3}>
+                          <TextField label="% IVA que se recupera" type="number" fullWidth size="small"
                             value={form.iva_recupero_pct}
                             onChange={e => setForm({ ...form, iva_recupero_pct: e.target.value })}
                             inputProps={{ min: 0, max: 100, step: "any" }}
                           />
                         </Grid>
-                        <Grid item xs={12} sm={4}>
-                          <Typography variant="caption" color="text.secondary" display="block">IVA recuperado</Typography>
-                          <Typography variant="body2" fontWeight={600}>{fmtMoney(ivaForm, form.moneda)}</Typography>
+                        <Grid item xs={6} sm={3}>
+                          <TextField label="Percepción IIBB (%)" type="number" fullWidth size="small"
+                            value={form.iibb_alicuota}
+                            onChange={e => setForm({ ...form, iibb_alicuota: e.target.value })}
+                            inputProps={{ min: 0, max: 100, step: "any" }}
+                            helperText="Ej. 2,5 (vacío si no hay)"
+                          />
+                        </Grid>
+                        <Grid item xs={6} sm={3}>
+                          <TextField label="% IIBB que se recupera" type="number" fullWidth size="small"
+                            value={form.iibb_recupero_pct}
+                            onChange={e => setForm({ ...form, iibb_recupero_pct: e.target.value })}
+                            inputProps={{ min: 0, max: 100, step: "any" }}
+                            disabled={!(Number(form.iibb_alicuota) > 0)}
+                          />
+                        </Grid>
+                        <Grid item xs={12}>
                           <Typography variant="caption" color="text.secondary" display="block">
-                            Neto (caja y etapa): <b>{fmtMoney(montoNetoForm, form.moneda)}</b>
+                            Neto gravado {fmtMoney(recForm.netoGravado, form.moneda)}
+                            {" · "}IVA recuperado {fmtMoney(recForm.iva, form.moneda)}
+                            {Number(form.iibb_alicuota) > 0 && <>{" · "}IIBB recuperado {fmtMoney(recForm.iibb, form.moneda)}</>}
+                          </Typography>
+                          <Typography variant="body2">
+                            Total recuperado <b>{fmtMoney(ivaForm, form.moneda)}</b> · Neto (caja y etapa): <b>{fmtMoney(montoNetoForm, form.moneda)}</b>
                           </Typography>
                         </Grid>
                       </Grid>
@@ -1835,7 +1876,7 @@ export default function CajaPage() {
                       const opcionesPres = presupuestos.filter(p => !impContratistaId || p.contratista_id === impContratistaId);
                       const items = impPresupuestoId ? (itemsByPres[impPresupuestoId] ?? []) : [];
                       const sumImp = Object.values(impMontos).reduce((s, v) => s + Number(v || 0), 0);
-                      const totalEgreso = montoNetoForm; // neto de IVA recuperado (igual que caja y etapa)
+                      const totalEgreso = montoNetoForm; // neto de IVA/IIBB recuperado (igual que caja y etapa)
                       const diff = Math.abs(sumImp - totalEgreso);
                       const allInOne = (itemId) => {
                         setImpMontos({ [itemId]: String(totalEgreso) });
