@@ -22,7 +22,7 @@ import { useProjects } from "@/components/ProjectContext";
 import { fmtMoney, fmtNum, fmtDate, fmtPct } from "@/components/Money";
 import { printDocument, esc } from "@/lib/printPdf";
 import { TIPOS_COSTO, RUBROS } from "@/lib/gastoTags";
-import { gastoUSD as gastoUSDNeto, ivaRecuperado } from "@/lib/gastosReales";
+import { gastoUSD as gastoUSDNeto, ivaRecuperado, montoNeto } from "@/lib/gastosReales";
 
 const BUCKET = "comprobantes";
 
@@ -215,7 +215,9 @@ export default function CajaPage() {
       else { ars += m; ingARS += m; addTit(arsTit, a.titular, m); }
     }
     for (const mv of movs) {
-      const m = Number(mv.monto || 0);
+      // Egreso con recupero de IVA: de la caja sale el NETO (el IVA recuperado
+      // se considera ya descontado del pago).
+      const m = mv.tipo === "egreso" ? montoNeto(mv) : Number(mv.monto || 0);
       const t = mv.titular;
       if (mv.tipo === "ingreso") {
         if (mv.moneda === "USD") { usd += m; ingUSD += m; addTit(usdTit, t, m); }
@@ -269,7 +271,7 @@ export default function CajaPage() {
       if (mv.tipo !== "egreso") continue;
       const k = mv.categoria || "Sin categoría";
       if (!map[k]) map[k] = { ARS: 0, USD: 0 };
-      map[k][mv.moneda] += Number(mv.monto || 0);
+      map[k][mv.moneda] += montoNeto(mv);
     }
     return Object.entries(map).map(([cat, v]) => ({ cat, ...v }))
       .sort((a, b) => (b.ARS + b.USD) - (a.ARS + a.USD));
@@ -284,7 +286,7 @@ export default function CajaPage() {
       if (mv.tipo !== "egreso") continue;
       const k = mv.etapa || "Sin etapa";
       if (!map[k]) map[k] = { ARS: 0, USD: 0, n: 0 };
-      map[k][mv.moneda] += Number(mv.monto || 0);
+      map[k][mv.moneda] += montoNeto(mv);
       map[k].n += 1;
     }
     return Object.entries(map).map(([etapa, v]) => ({ etapa, ...v }))
@@ -310,7 +312,9 @@ export default function CajaPage() {
       }));
     const fromMovs = movs.map(mv => ({
       id: "mv_" + mv.id, kind: "mov", fecha: mv.fecha, tipo: mv.tipo,
-      moneda: mv.moneda, monto: Number(mv.monto || 0),
+      // Egresos con recupero de IVA: el monto de la fila (y del saldo) es el NETO.
+      moneda: mv.moneda, monto: mv.tipo === "egreso" ? montoNeto(mv) : Number(mv.monto || 0),
+      iva_rec: mv.tipo === "egreso" ? ivaRecuperado(mv) : 0,
       detalle: mv.tipo === "cambio"
         ? `Cambio ${mv.moneda} → ${mv.moneda_destino} @ ${fmtNum(mv.tipo_cambio, 2)}${mv.titular_destino && mv.titular_destino !== mv.titular ? ` · ${mv.titular || "?"} → ${mv.titular_destino}` : ""}`
         : mv.tipo === "traspaso"
@@ -1028,6 +1032,13 @@ export default function CajaPage() {
                               {m._delta > 0 ? "+" : m._delta < 0 ? "−" : ""}{fmtMoney(Math.abs(m._delta || 0), filtroMoneda)}
                             </Typography>
                           )}
+                          {m.iva_rec > 0 && (
+                            <Tooltip title={`Factura ${fmtMoney(m.raw?.monto, m.moneda)} con IVA − IVA recuperado`}>
+                              <Typography variant="caption" color="success.main" display="block">
+                                IVA rec. {fmtMoney(m.iva_rec, m.moneda)}
+                              </Typography>
+                            </Tooltip>
+                          )}
                         </TableCell>
                         {filtroMoneda === "all" ? (
                           <>
@@ -1089,7 +1100,7 @@ export default function CajaPage() {
               {detail.tipo_costo && <DetailRow label="Tipo de costo" value={<Chip size="small" label={detail.tipo_costo} />} />}
               {detail.rubro && <DetailRow label="Rubro" value={<Chip size="small" label={detail.rubro} />} />}
               <DetailRow
-                label="Monto"
+                label={detail.iva_rec > 0 ? "Monto pagado (neto)" : "Monto"}
                 value={
                   <Typography fontWeight={700} color={detail.tipo === "ingreso" ? "success.main" : detail.tipo === "egreso" ? "error.main" : "text.primary"}>
                     {detail.tipo === "egreso" ? "−" : detail.tipo === "ingreso" ? "+" : ""}{fmtMoney(detail.monto, detail.moneda)}
@@ -1114,22 +1125,19 @@ export default function CajaPage() {
                   }
                 />
               )}
-              {detail.tipo === "egreso" && ivaRecuperado(detail.raw || {}) > 0 && (
+              {detail.tipo === "egreso" && detail.iva_rec > 0 && (
                 <>
+                  <DetailRow label="Factura (con IVA)" value={fmtMoney(detail.raw.monto, detail.moneda)} />
                   <DetailRow
                     label="IVA recuperado"
-                    value={`${fmtMoney(ivaRecuperado(detail.raw), detail.moneda)} · ${String(Number(detail.raw.iva_recupero_pct)).replace(".", ",")}% del IVA ${String(Number(detail.raw.iva_alicuota ?? 21)).replace(".", ",")}%`}
-                  />
-                  <DetailRow
-                    label="Neto (costo real)"
-                    value={<Typography fontWeight={700}>{fmtMoney(Number(detail.monto) - ivaRecuperado(detail.raw), detail.moneda)}</Typography>}
+                    value={`${fmtMoney(detail.iva_rec, detail.moneda)} · ${String(Number(detail.raw.iva_recupero_pct)).replace(".", ",")}% del IVA ${String(Number(detail.raw.iva_alicuota ?? 21)).replace(".", ",")}%`}
                   />
                 </>
               )}
               {detail.tipo === "egreso" && !detail.con_cambio && detail.moneda === "ARS" && Number(detail.tipo_cambio_gasto) > 0 && (
                 <DetailRow
                   label="Imputado (USD)"
-                  value={`${fmtMoney((Number(detail.monto) - ivaRecuperado(detail.raw || {})) / Number(detail.tipo_cambio_gasto), "USD")} · TC ${fmtNum(detail.tipo_cambio_gasto, 2)}`}
+                  value={`${fmtMoney(Number(detail.monto) / Number(detail.tipo_cambio_gasto), "USD")} · TC ${fmtNum(detail.tipo_cambio_gasto, 2)}`}
                 />
               )}
               {detail.con_cambio && (
@@ -1501,7 +1509,7 @@ export default function CajaPage() {
                       label="¿Recupera IVA?"
                     />
                     <Typography variant="caption" color="text.secondary" display="block">
-                      Cargá el monto con IVA incluido. Lo que se recupera no es costo: a la etapa/concepto se imputa el neto. La caja descuenta el monto completo.
+                      En "Monto del gasto" cargá el total de la factura con IVA. El IVA que se recupera no es costo: tanto la caja como la etapa/concepto toman el neto.
                     </Typography>
                     {form.iva_recupera && (
                       <Grid container spacing={2} sx={{ mt: 0 }}>
@@ -1524,7 +1532,7 @@ export default function CajaPage() {
                           <Typography variant="caption" color="text.secondary" display="block">IVA recuperado</Typography>
                           <Typography variant="body2" fontWeight={600}>{fmtMoney(ivaForm, form.moneda)}</Typography>
                           <Typography variant="caption" color="text.secondary" display="block">
-                            Neto imputado: <b>{fmtMoney(montoNetoForm, form.moneda)}</b>
+                            Neto (caja y etapa): <b>{fmtMoney(montoNetoForm, form.moneda)}</b>
                           </Typography>
                         </Grid>
                       </Grid>

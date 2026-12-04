@@ -5,9 +5,10 @@
 -- =====================================================================
 
 -- Un egreso pagado CON IVA incluido puede recuperar parte de ese IVA
--- (crédito fiscal). El IVA recuperado no es costo de obra: el gasto real
--- imputado a la etapa / concepto es el NETO = monto − IVA recuperado.
--- La caja sigue moviéndose por el monto bruto (lo que efectivamente salió).
+-- (crédito fiscal). El IVA recuperado no es costo de obra: tanto la caja
+-- como el gasto imputado a la etapa / concepto toman el NETO
+-- = monto − IVA recuperado (se considera descontado al momento del pago).
+-- monto sigue guardando el total de la factura con IVA.
 --
 --   iva_recupera      -> el egreso recupera IVA
 --   iva_alicuota      -> alícuota del IVA incluido en el monto (21, 10.5, 27)

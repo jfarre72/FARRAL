@@ -1,3 +1,5 @@
+import { montoNeto } from "@/lib/gastosReales";
+
 // Saldo GLOBAL de la caja del proyecto (sin desglose por titular), en ARS y USD.
 // Replica la lógica de la página de Caja: aportes que entran a caja + movimientos
 // (ingreso / egreso / egreso con cambio integrado / cambio). Los traspasos no
@@ -10,7 +12,8 @@ export function saldosCaja(aportes = [], movs = []) {
     if (a.moneda === "USD") usd += m; else ars += m;
   }
   for (const mv of movs) {
-    const m = Number(mv.monto || 0);
+    // Egreso con recupero de IVA: de la caja sale el neto.
+    const m = mv.tipo === "egreso" ? montoNeto(mv) : Number(mv.monto || 0);
     if (mv.tipo === "ingreso") {
       if (mv.moneda === "USD") usd += m; else ars += m;
     } else if (mv.tipo === "egreso") {
