@@ -11,7 +11,7 @@ import { useProjects } from "@/components/ProjectContext";
 import TableViewIcon from "@mui/icons-material/TableView";
 import { fmtMoney, fmtPct, fmtDate, fmtNum } from "@/components/Money";
 import { getCache, setCache } from "@/lib/dataCache";
-import { gastoUSD, retirosMatDetalle as calcRetirosMatDetalle, buildMovsReales } from "@/lib/gastosReales";
+import { gastoUSD, ivaRecuperado, retirosMatDetalle as calcRetirosMatDetalle, buildMovsReales } from "@/lib/gastosReales";
 
 // Agrupa los egresos (USD imputado) por un campo, ordenado de mayor a menor.
 // Los que no tienen valor en ese campo van a "(Sin asignar)".
@@ -402,11 +402,11 @@ export default function EconomicoPage() {
 
   const exportarExcel = () => {
     const numAR = (v) => Number(v || 0).toLocaleString("es-AR", { useGrouping: false, maximumFractionDigits: 2 });
-    const head = ["Fecha", "Detalle", "Concepto", "Etapa", "Rubro", "Tipo de costo", "Categoría", "Moneda", "Monto", "TC", "Imputado (USD)"];
+    const head = ["Fecha", "Detalle", "Concepto", "Etapa", "Rubro", "Tipo de costo", "Categoría", "Moneda", "Monto", "IVA recuperado", "TC", "Imputado (USD)"];
     const rows = detalleAnalisis.map(({ mv, usd }) => {
       const tc = Number(mv.cambio_tipo_cambio || mv.tipo_cambio_gasto || 0);
       return [mv.fecha, mv.descripcion || "", mv.concepto || "", mv.etapa || "", mv.rubro || "",
-        mv.tipo_costo || "", mv.categoria || "", mv.moneda || "", numAR(mv.monto), tc > 0 ? numAR(tc) : "", numAR(usd)];
+        mv.tipo_costo || "", mv.categoria || "", mv.moneda || "", numAR(mv.monto), ivaRecuperado(mv) > 0 ? numAR(ivaRecuperado(mv)) : "", tc > 0 ? numAR(tc) : "", numAR(usd)];
     });
     const cell = (s) => `"${String(s).replace(/"/g, '""')}"`;
     const csv = [head, ...rows].map(r => r.map(cell).join(";")).join("\r\n");
@@ -567,7 +567,14 @@ export default function EconomicoPage() {
                       <TableCell align="center">{mv.etapa || "—"}</TableCell>
                       <TableCell align="center">{mv.rubro || "—"}</TableCell>
                       <TableCell align="center">{mv.tipo_costo || "—"}</TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>{fmtMoney(mv.monto, mv.moneda)}</TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                        {fmtMoney(mv.monto, mv.moneda)}
+                        {ivaRecuperado(mv) > 0 && (
+                          <Typography variant="caption" color="success.main" display="block">
+                            − IVA rec. {fmtMoney(ivaRecuperado(mv), mv.moneda)}
+                          </Typography>
+                        )}
+                      </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: "nowrap", fontWeight: 600 }}>{fmtMoney(usd, "USD")}</TableCell>
                     </TableRow>
                   ))}
@@ -715,7 +722,14 @@ export default function EconomicoPage() {
                       <TableCell sx={{ whiteSpace: "nowrap" }}>{fmtDate(mv.fecha)}</TableCell>
                       <TableCell>{mv.descripcion || "—"}</TableCell>
                       <TableCell>{mv.categoria ? <Chip size="small" label={mv.categoria} /> : "—"}</TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>{fmtMoney(mv.monto, mv.moneda)}</TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                        {fmtMoney(mv.monto, mv.moneda)}
+                        {ivaRecuperado(mv) > 0 && (
+                          <Typography variant="caption" color="success.main" display="block">
+                            − IVA rec. {fmtMoney(ivaRecuperado(mv), mv.moneda)}
+                          </Typography>
+                        )}
+                      </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>{tc > 0 ? fmtNum(tc, 2) : "—"}</TableCell>
                       <TableCell align="right" sx={{ whiteSpace: "nowrap", fontWeight: 600 }}>{fmtMoney(usd, "USD")}</TableCell>
                     </TableRow>

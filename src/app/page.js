@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { fmtMoney, fmtNum, fmtPct, fmtDate } from "@/components/Money";
 import IndicadoresPanel from "@/components/IndicadoresPanel";
-import { totalGastadoUSD } from "@/lib/gastosReales";
+import { totalGastadoUSD, montoNeto } from "@/lib/gastosReales";
 
 export default function Home() {
   const { proyecto, loading, error } = useProjects();
@@ -45,7 +45,8 @@ export default function Home() {
         else cajaARS += m;
       }
       for (const mv of movs ?? []) {
-        const m = Number(mv.monto || 0);
+        // Egreso con recupero de IVA: de la caja sale el neto.
+        const m = mv.tipo === "egreso" ? montoNeto(mv) : Number(mv.monto || 0);
         if (mv.tipo === "ingreso") {
           if (mv.moneda === "USD") { cajaUSD += m; ingresoUSD += m; } else cajaARS += m;
         } else if (mv.tipo === "egreso") {
