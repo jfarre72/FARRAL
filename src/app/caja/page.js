@@ -1835,7 +1835,7 @@ export default function CajaPage() {
                       const opcionesPres = presupuestos.filter(p => !impContratistaId || p.contratista_id === impContratistaId);
                       const items = impPresupuestoId ? (itemsByPres[impPresupuestoId] ?? []) : [];
                       const sumImp = Object.values(impMontos).reduce((s, v) => s + Number(v || 0), 0);
-                      const totalEgreso = Number(form.monto || 0);
+                      const totalEgreso = montoNetoForm; // neto de IVA recuperado (igual que caja y etapa)
                       const diff = Math.abs(sumImp - totalEgreso);
                       const allInOne = (itemId) => {
                         setImpMontos({ [itemId]: String(totalEgreso) });
