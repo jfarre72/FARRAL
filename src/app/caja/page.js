@@ -267,6 +267,28 @@ export default function CajaPage() {
     [movs]
   );
 
+  // Presupuestos a los que se imputó cada egreso (para la etiqueta "Presupuesto").
+  // { [movimiento_id]: [{ presupuesto, contratista }] }
+  const presupuestosPorMov = useMemo(() => {
+    const itemPres = {};
+    for (const [presId, items] of Object.entries(itemsByPres)) {
+      for (const it of items) itemPres[it.id] = presId;
+    }
+    const out = {};
+    for (const [itemId, imps] of Object.entries(impsByItem)) {
+      const pres = presupuestos.find(p => p.id === itemPres[itemId]);
+      if (!pres) continue;
+      const contratista = contratistas.find(c => c.id === pres.contratista_id)?.nombre ?? null;
+      for (const r of imps) {
+        if (!r.movimiento_id || !(Number(r.monto) > 0)) continue;
+        const list = out[r.movimiento_id] || (out[r.movimiento_id] = []);
+        if (!list.some(x => x.id === pres.id)) list.push({ id: pres.id, presupuesto: pres.nombre, contratista });
+      }
+    }
+    return out;
+  }, [itemsByPres, impsByItem, presupuestos, contratistas]);
+  const presTxt = (list) => list.map(x => (x.contratista ? `${x.contratista} · ${x.presupuesto}` : x.presupuesto)).join(" / ");
+
   // ----- Egresos por categoría -----
   const porCategoria = useMemo(() => {
     const map = {};
@@ -863,6 +885,11 @@ export default function CajaPage() {
               <Chip size="small" color="success" label="Acopio" sx={{ height: 20, "& .MuiChip-label": { px: 0.75, fontSize: 11 } }} />
             </Tooltip>
           )}
+          {presupuestosPorMov[m.raw?.id]?.length > 0 && (
+            <Tooltip title={`Pago de presupuesto: ${presTxt(presupuestosPorMov[m.raw.id])}`}>
+              <Chip size="small" color="secondary" label="Presupuesto" sx={{ height: 20, "& .MuiChip-label": { px: 0.75, fontSize: 11 } }} />
+            </Tooltip>
+          )}
           {m.con_cambio && (
             <Tooltip title="Pago con cambio de moneda">
               <Box sx={{
@@ -1127,6 +1154,12 @@ export default function CajaPage() {
                     <Chip size="small" color="warning" variant="outlined"
                       label={`Recupero de materiales · ${cuentasMateriales.find(cm => cm.id === detail.cuenta_materiales_id)?.proveedor ?? "Cuenta"}`} />
                   }
+                />
+              )}
+              {detail.tipo === "egreso" && presupuestosPorMov[detail.raw?.id]?.length > 0 && (
+                <DetailRow
+                  label="Presupuesto"
+                  value={<Chip size="small" color="secondary" variant="outlined" label={presTxt(presupuestosPorMov[detail.raw.id])} />}
                 />
               )}
               {detail.raw?.anticipo_materiales && (
