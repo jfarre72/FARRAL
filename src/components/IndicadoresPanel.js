@@ -1,6 +1,6 @@
 "use client";
 import {
-  Card, CardContent, Stack, Typography, Box, Grid, Tooltip
+  Card, CardContent, Stack, Typography, Box, Grid, Tooltip, TextField, MenuItem
 } from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
@@ -10,6 +10,18 @@ import { getCache, setCache } from "@/lib/dataCache";
 import { gastoUSD, buildMovsReales } from "@/lib/gastosReales";
 
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+// Valores del selector de la curva que no son nombres de concepto.
+const VER_TOTAL = "__total__";
+const VER_OTROS = "__otros__";
+
+// Tope "redondo" del eje Y para que la curva de cada concepto se lea bien
+// (múltiplo de 4 marcas: 1, 2, 4, 6, 8 o 10 × potencia de 10).
+function topeEje(v) {
+  if (!(v > 0)) return 1;
+  const base = 10 ** Math.floor(Math.log10(v));
+  return [1, 2, 4, 6, 8, 10].find(n => n * base >= v * 1.05) * base || 20 * base;
+}
 
 function smoothPath(pts) {
   if (pts.length === 0) return "";
@@ -144,6 +156,7 @@ export default function IndicadoresPanel({ beforeChart }) {
   const [cuentasMat, setCuentasMat] = useState(() => getCache("indic", proyecto?.id)?.cuentasMat ?? []);
   const [anticiposMat, setAnticiposMat] = useState(() => getCache("indic", proyecto?.id)?.anticiposMat ?? []);
   const [retirosMat, setRetirosMat] = useState(() => getCache("indic", proyecto?.id)?.retirosMat ?? []);
+  const [ver, setVer] = useState(VER_TOTAL); // curva: total o un concepto
 
   const reload = async () => {
     if (!proyecto) return;
@@ -151,7 +164,7 @@ export default function IndicadoresPanel({ beforeChart }) {
       supabase.from("movimientos_caja").select("*").eq("proyecto_id", proyecto.id),
       supabase.from("aportes").select("*").eq("proyecto_id", proyecto.id),
       supabase.from("presupuestos").select("id").eq("proyecto_id", proyecto.id),
-      supabase.from("conceptos").select("nombre,usa_etapas").eq("proyecto_id", proyecto.id),
+      supabase.from("conceptos").select("nombre,usa_etapas").eq("proyecto_id", proyecto.id).order("orden"),
       supabase.from("cuentas_materiales").select("id,proveedor,moneda").eq("proyecto_id", proyecto.id),
     ]);
     let total = 0;
@@ -187,22 +200,34 @@ export default function IndicadoresPanel({ beforeChart }) {
     const invEjecutada = aportes
       .filter(a => (a.moneda ?? "USD") === "USD" && a.entra_a_caja !== false)
       .reduce((s, a) => s + Number(a.monto || 0), 0);
+    // Gasto por mes, total y por concepto (los no listados van a "otros",
+    // igual que en Seguimiento económico).
+    const nombresC = new Set(conceptos.map(c => c.nombre));
     const porMes = new Map();
+    const porMesConcepto = {};
     for (const mv of movsReal) {
       const g = gastoUSD(mv);
       if (g <= 0 || !mv.fecha) continue;
       const key = String(mv.fecha).slice(0, 7);
       porMes.set(key, (porMes.get(key) || 0) + g);
+      const c = nombresC.has(mv.concepto) ? mv.concepto : VER_OTROS;
+      const mc = (porMesConcepto[c] ??= new Map());
+      mc.set(key, (mc.get(key) || 0) + g);
     }
     const keys = [...porMes.keys()].sort();
-    let acum = 0;
-    const serie = keys.map(k => {
-      acum += porMes.get(k);
-      const [yy, mm] = k.split("-");
-      return { label: `${MESES[Number(mm) - 1]} ${yy.slice(2)}`, value: acum };
-    });
+    // Todas las curvas comparten los mismos meses, para poder compararlas.
+    const acumular = (mapa) => {
+      let acum = 0;
+      return keys.map(k => {
+        acum += mapa.get(k) || 0;
+        const [yy, mm] = k.split("-");
+        return { label: `${MESES[Number(mm) - 1]} ${yy.slice(2)}`, value: acum };
+      });
+    };
+    const series = { [VER_TOTAL]: acumular(porMes) };
+    for (const [c, mapa] of Object.entries(porMesConcepto)) series[c] = acumular(mapa);
     return {
-      m2, costoEst, ventaEst, gastadoUSD, invEjecutada, serie,
+      m2, costoEst, ventaEst, gastadoUSD, invEjecutada, series,
       costoTeoricoM2: m2 > 0 ? costoEst / m2 : 0,
       costoRealM2: m2 > 0 ? gastadoUSD / m2 : 0,
       ventaM2: Number(proyecto?.precio_venta_m2 || 0) || (m2 > 0 ? ventaEst / m2 : 0),
@@ -210,6 +235,15 @@ export default function IndicadoresPanel({ beforeChart }) {
       margenEsperado: costoEst > 0 ? ((ventaEst - costoEst) / costoEst) * 100 : null,
     };
   }, [movs, aportes, presTotal, proyecto, conceptos, cuentasMat, anticiposMat, retirosMat]);
+
+  const opciones = [
+    { valor: VER_TOTAL, label: "Total" },
+    ...conceptos.map(c => ({ valor: c.nombre, label: c.nombre })),
+    ...(ind.series[VER_OTROS]?.at(-1)?.value > 0.5 ? [{ valor: VER_OTROS, label: "Sin concepto / otros" }] : []),
+  ];
+  // Si se cambia de proyecto y el concepto elegido no existe, vuelve a Total.
+  const verSel = opciones.some(o => o.valor === ver) ? ver : VER_TOTAL;
+  const serie = ind.series[verSel] ?? [];
 
   return (
     <Stack spacing={3}>
@@ -245,8 +279,14 @@ export default function IndicadoresPanel({ beforeChart }) {
 
       <Card>
         <CardContent>
-          <Typography variant="subtitle1" sx={{ mb: 1 }}>Gastos acumulados (USD) por mes</Typography>
-          <LineChart data={ind.serie} />
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 1, justifyContent: "space-between", alignItems: { sm: "center" } }}>
+            <Typography variant="subtitle1">Gastos acumulados (USD) por mes</Typography>
+            <TextField select size="small" label="Ver" value={verSel} onChange={(e) => setVer(e.target.value)} sx={{ minWidth: 200 }}>
+              {opciones.map(o => <MenuItem key={o.valor} value={o.valor}>{o.label}</MenuItem>)}
+            </TextField>
+          </Stack>
+          <LineChart key={verSel} data={serie}
+            maxY={verSel === VER_TOTAL ? undefined : topeEje(serie.at(-1)?.value)} />
         </CardContent>
       </Card>
     </Stack>
