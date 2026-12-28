@@ -1,6 +1,6 @@
 "use client";
 import {
-  Card, CardContent, Stack, Typography, Box, Grid, Tooltip, TextField, MenuItem
+  Card, CardContent, Stack, Typography, Box, Grid, Tooltip, ToggleButton, ToggleButtonGroup
 } from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
@@ -18,7 +18,7 @@ const VER_OTROS = "__otros__";
 // Tope "redondo" del eje Y para que la curva de cada concepto se lea bien
 // (múltiplo de 4 marcas: 1, 2, 4, 6, 8 o 10 × potencia de 10).
 function topeEje(v) {
-  if (!(v > 0)) return 1;
+  if (!(v > 0)) return 10000;
   const base = 10 ** Math.floor(Math.log10(v));
   return [1, 2, 4, 6, 8, 10].find(n => n * base >= v * 1.05) * base || 20 * base;
 }
@@ -245,7 +245,8 @@ export default function IndicadoresPanel({ beforeChart }) {
   ];
   // Si se cambia de proyecto y el concepto elegido no existe, vuelve a Total.
   const verSel = opciones.some(o => o.valor === ver) ? ver : VER_TOTAL;
-  const serie = ind.series[verSel] ?? [];
+  // Concepto sin gastos: curva en 0, así el gráfico no cambia de alto al alternar.
+  const serie = ind.series[verSel] ?? ind.series[VER_TOTAL].map(d => ({ ...d, value: 0 }));
 
   return (
     <Stack spacing={3}>
@@ -283,9 +284,15 @@ export default function IndicadoresPanel({ beforeChart }) {
         <CardContent>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 1, justifyContent: "space-between", alignItems: { sm: "center" } }}>
             <Typography variant="subtitle1">Gastos acumulados (USD) por mes</Typography>
-            <TextField select size="small" label="Ver" value={verSel} onChange={(e) => setVer(e.target.value)} sx={{ minWidth: 200 }}>
-              {opciones.map(o => <MenuItem key={o.valor} value={o.valor}>{o.label}</MenuItem>)}
-            </TextField>
+            <ToggleButtonGroup exclusive size="small" value={verSel} onChange={(_, v) => v && setVer(v)}
+              aria-label="Curva a mostrar"
+              sx={{
+                flexWrap: "wrap", gap: 0.75,
+                // Botones separados: si no entran en una línea (celular), bajan prolijos.
+                "& .MuiToggleButtonGroup-grouped": { m: 0, border: "1px solid", borderColor: "divider", borderRadius: 1.5 },
+              }}>
+              {opciones.map(o => <ToggleButton key={o.valor} value={o.valor}>{o.label}</ToggleButton>)}
+            </ToggleButtonGroup>
           </Stack>
           <LineChart key={verSel} data={serie}
             maxY={verSel === VER_TOTAL ? undefined : topeEje(serie.at(-1)?.value)} />
